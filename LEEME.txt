@@ -1,0 +1,24 @@
+ACTUALIZACION 4: VERSION PARA MOVIL (Android) + reproductor externo mpv/VLC
+
+Es la MISMA app para Fire Stick y movil (se adapta sola al tamano de pantalla).
+
+COMO ACTUALIZAR (igual que las veces anteriores)
+1) En tu repositorio de GitHub sustituye estos dos archivos por los de esta carpeta:
+     app/src/main/java/com/miiptv/tv/MainActivity.kt
+     app/src/main/AndroidManifest.xml
+   (si tu repo tiene la carpeta mi-iptv-firetv por fuera, las rutas empiezan por ahi)
+2) Espera al tick verde en Actions (5-10 min) y descarga MiIPTV.apk de Releases.
+
+INSTALAR EN EL MOVIL
+1) Abre en el movil el enlace de descarga de Releases y baja MiIPTV.apk.
+2) Android pedira permiso para "instalar apps desconocidas" para tu navegador: activalo.
+3) Instala "mpv" desde Google Play (gratis; mpv-android). Tambien vale VLC.
+4) Abre Mi IPTV, entra con tu servidor/usuario/contrasena.
+
+COMO FUNCIONA
+- Peliculas y series se abren en mpv (o VLC), que reproduce todos los formatos.
+- Al salir, la app recuerda el minuto y la proxima vez retoma ahi (carteles con barra de progreso).
+- Boton con el engranaje: elegir reproductor interno/externo y cambiar de cuenta.
+- TV en directo usa el reproductor interno: toca el lado izquierdo/derecho de la pantalla
+  para cambiar de canal y el centro para ver la guia.
+- En el Fire Stick por defecto sigue usando el reproductor interno (cambialo en el engranaje).
