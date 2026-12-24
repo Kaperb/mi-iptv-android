@@ -10,6 +10,8 @@ import java.net.URLEncoder
 data class Cfg(val base: String, val user: String, val pass: String)
 data class Item(val id: String, val name: String, val group: String, val url: String, val img: String = "")
 data class Episode(val season: String, val num: String, val title: String, val url: String, val id: String = "")
+data class Info(val plot: String, val genre: String, val year: String, val rating: String,
+                val duration: String, val backdrop: String)
 data class Prog(val start: Long, val stop: Long, val title: String)
 
 object Api {
@@ -35,6 +37,8 @@ object Api {
         if (action.isNotEmpty()) u += "&action=" + action
         return u + extra
     }
+
+    fun mediaUrl(cfg: Cfg, kind: String, id: String, ext: String): String = media(cfg, kind, id, ext)
 
     private fun media(cfg: Cfg, kind: String, id: String, ext: String): String =
         cfg.base + "/" + kind + "/" + enc(cfg.user) + "/" + enc(cfg.pass) + "/" + id + "." + ext
@@ -138,6 +142,30 @@ object Api {
             }
         }
         return out
+    }
+
+    private fun firstOf(o: JSONObject, key: String): String {
+        val a = o.optJSONArray(key)
+        if (a != null && a.length() > 0) return a.optString(0)
+        return o.optString(key)
+    }
+
+    private fun toInfo(o: JSONObject?): Info {
+        if (o == null) return Info("", "", "", "", "", "")
+        val plot = o.optString("plot").ifEmpty { o.optString("description") }
+        val date = o.optString("releasedate").ifEmpty { o.optString("releaseDate") }.ifEmpty { o.optString("year") }
+        val dur = o.optString("duration").ifEmpty { o.optString("episode_run_time").let { if (it.isNotEmpty() && it != "0") it + " min" else "" } }
+        return Info(plot.trim(), o.optString("genre").trim(), date.take(4), o.optString("rating").trim(), dur, firstOf(o, "backdrop_path"))
+    }
+
+    fun vodInfo(cfg: Cfg, id: String): Info {
+        val data = JSONObject(get(api(cfg, "get_vod_info", "&vod_id=" + id), 30000))
+        return toInfo(data.optJSONObject("info"))
+    }
+
+    fun seriesInfo(cfg: Cfg, id: String): Info {
+        val data = JSONObject(get(api(cfg, "get_series_info", "&series_id=" + id), 30000))
+        return toInfo(data.optJSONObject("info"))
     }
 
     fun epg(cfg: Cfg, streamId: String): List<Prog> {

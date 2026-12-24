@@ -32,3 +32,9 @@ Se compila gratis en GitHub; no hace falta instalar nada en el ordenador.
 - Engranaje: elegir reproductor interno/externo y cambiar de cuenta.
 - TV en directo: toca el lado izquierdo/derecho para cambiar de canal, el centro para la guia.
 - Fire Stick: la misma app; por defecto usa el reproductor interno.
+
+=== NOVEDADES ===
+- Pestana "Continuar": lo que dejaste a medias (peliculas y episodios), con barra de progreso.
+  Mantener pulsado un cartel para quitarlo de la lista.
+- Al tocar una pelicula o serie se abre su ficha: cartel, sinopsis, ano, duracion, nota, genero
+  y debajo "Peliculas/Series parecidas" sacadas de tu propio catalogo (mismo genero/categoria y sagas).

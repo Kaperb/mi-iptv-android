@@ -1,6 +1,9 @@
 package com.miiptv.tv
 
+import android.app.Dialog
 import android.content.ActivityNotFoundException
+import android.widget.ScrollView
+import org.json.JSONObject
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
@@ -74,12 +77,17 @@ private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 class MainActivity : AppCompatActivity() {
 
     private enum class State { LOGIN, BROWSE, EPISODES, PLAYER }
-    private enum class Mode(val label: String) { LIVE("TV"), MOVIE("Películas"), SERIES("Series") }
+    private enum class Mode(val label: String) { LIVE("TV"), MOVIE("Películas"), SERIES("Series"), RECENT("Continuar") }
 
     private val phone by lazy { resources.configuration.smallestScreenWidthDp < 600 }
     private lateinit var extLauncher: ActivityResultLauncher<Intent>
     private var extKey: String? = null
     private var extPkg = ""
+    private var pendingMeta: JSONObject? = null
+    private var curMeta: JSONObject? = null
+    private var extMeta: JSONObject? = null
+    private var seriesImg = ""
+    private var detail: Dialog? = null
 
     private val ui = Handler(Looper.getMainLooper())
     private val hideInfo = Runnable { infoText.visibility = View.GONE }
@@ -415,7 +423,7 @@ class MainActivity : AppCompatActivity() {
                 Glide.with(this@MainActivity).clear(iv)
                 iv.setImageDrawable(null)
             }
-            val frac = if (mode == Mode.MOVIE) progressOf("m_" + item.id) else 0
+            val frac = if (mode == Mode.MOVIE) progressOf("m_" + item.id) else if (mode == Mode.RECENT) progressOf(item.id) else 0
             pb.progress = frac
             pb.visibility = if (frac > 0) View.VISIBLE else View.GONE
             return cell
@@ -525,6 +533,21 @@ class MainActivity : AppCompatActivity() {
         grid.setSelector(sel)
         grid.setDrawSelectorOnTop(true)
         grid.setOnItemClickListener { _, _, pos, _ -> onRowClick(pos) }
+        grid.setOnItemLongClickListener { _, _, pos, _ ->
+            val it = visible.getOrNull(pos)
+            if (mode == Mode.RECENT && it != null) {
+                AlertDialog.Builder(this)
+                    .setTitle("Quitar de Continuar")
+                    .setMessage(it.name)
+                    .setPositiveButton("Quitar") { _, _ ->
+                        store.edit().remove("r_" + it.id).remove("p_" + it.id).remove("d_" + it.id).apply()
+                        applyItems(recentItems())
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+                true
+            } else false
+        }
         grid.visibility = View.GONE
         val pg = LinearLayout.LayoutParams(MATCH, 0, 1f)
         pg.topMargin = dp(12)
@@ -541,6 +564,12 @@ class MainActivity : AppCompatActivity() {
         show(State.BROWSE)
         applyView()
         etSearch.setText("")
+        if (m == Mode.RECENT) {
+            applyItems(recentItems())
+            if (items.isEmpty()) status.text = "Aún no hay nada a medias. Lo que dejes empezado aparecerá aquí."
+            activeView().requestFocus()
+            return
+        }
         val cached = cache[m]
         if (cached != null) {
             applyItems(cached)
@@ -606,6 +635,9 @@ class MainActivity : AppCompatActivity() {
         if (episodesOpen) {
             val ep = episodes.getOrNull(pos) ?: return
             playingLive = false
+            pendingMeta = JSONObject().put("kind", "episode").put("id", ep.id).put("series", seriesName)
+                .put("img", seriesImg).put("season", ep.season).put("num", ep.num).put("title", ep.title)
+                .put("ext", ep.url.substringAfterLast('.', "mp4"))
             startMedia(ep.url, seriesName + " · T" + ep.season + " E" + ep.num + " · " + ep.title, false, "e_" + ep.id)
             return
         }
@@ -616,11 +648,9 @@ class MainActivity : AppCompatActivity() {
                 liveIndex = pos
                 playLive()
             }
-            Mode.MOVIE -> {
-                playingLive = false
-                startMedia(item.url, item.name, false, "m_" + item.id)
-            }
-            Mode.SERIES -> openSeries(item)
+            Mode.MOVIE -> showDetail(item, false)
+            Mode.SERIES -> showDetail(item, true)
+            Mode.RECENT -> playRecent(item)
         }
     }
 
@@ -644,6 +674,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         seriesName = item.name
+        seriesImg = item.img
         episodes = eps
         episodesOpen = true
         applyView()
@@ -699,9 +730,11 @@ class MainActivity : AppCompatActivity() {
         if (dur <= 0L || dur == C.TIME_UNSET) return
         val e = store.edit()
         if (dur - pos < 30000L) {
-            e.remove("p_" + key).remove("d_" + key).putBoolean("w_" + key, true)
+            e.remove("p_" + key).remove("d_" + key).remove("r_" + key).putBoolean("w_" + key, true)
         } else if (pos > 5000L) {
             e.putLong("p_" + key, pos).putLong("d_" + key, dur)
+            val m = curMeta
+            if (m != null) e.putString("r_" + key, m.put("ts", System.currentTimeMillis()).toString())
         }
         e.apply()
     }
@@ -805,6 +838,231 @@ class MainActivity : AppCompatActivity() {
         ui.postDelayed(hideInfo, 6000)
     }
 
+    private fun refreshLists() {
+        if (episodesOpen) rowAdapter.setRows(episodeRows())
+        else if (mode == Mode.RECENT) applyItems(recentItems())
+        else gridAdapter.notifyDataSetChanged()
+    }
+
+    // ------------------------------------------------------------ continuar viendo
+    private fun recentItems(): List<Item> {
+        val c = cfg ?: return emptyList()
+        val rows = ArrayList<Pair<Long, Item>>()
+        for ((k, v) in store.all) {
+            if (!k.startsWith("r_") || v !is String) continue
+            val key = k.substring(2)
+            if (store.getLong("p_" + key, 0L) <= 0L) continue
+            try {
+                val m = JSONObject(v)
+                val movie = m.optString("kind") == "movie"
+                val name = if (movie) m.optString("name")
+                else m.optString("series") + " · T" + m.optString("season") + " E" + m.optString("num")
+                val url = Api.mediaUrl(c, if (movie) "movie" else "series", m.optString("id"), m.optString("ext").ifEmpty { "mp4" })
+                rows.add(Pair(m.optLong("ts"), Item(key, name, "", url, m.optString("img"))))
+            } catch (e: Exception) {
+                // entrada dañada: se ignora
+            }
+        }
+        return rows.sortedByDescending { it.first }.map { it.second }.take(60)
+    }
+
+    private fun playRecent(item: Item) {
+        val m = try { JSONObject(store.getString("r_" + item.id, "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+        val title = if (m.optString("kind") == "movie") item.name else item.name + " · " + m.optString("title")
+        playingLive = false
+        pendingMeta = m
+        startMedia(item.url, title, false, item.id)
+    }
+
+    // ------------------------------------------------------------ ficha con sinopsis y recomendaciones
+    private fun similarTo(item: Item, genre: String, series: Boolean): List<Item> {
+        val pool = cache[if (series) Mode.SERIES else Mode.MOVIE] ?: return emptyList()
+        val rnd = java.util.Random(item.id.hashCode().toLong())
+        val token = Regex("[\\p{L}\\d]{5,}").find(item.name)?.value?.lowercase()
+        val franchise = if (token == null) emptyList() else
+            pool.filter { it.id != item.id && it.img.startsWith("http") && it.name.lowercase().contains(token) }.take(6)
+        val same = pool.filter { it.id != item.id && it.group == item.group && it.img.startsWith("http") }.shuffled(rnd).take(14)
+        val words = genre.lowercase().split(',', '/', '|', ';').map { it.trim() }.filter { it.length >= 4 }
+        val byGenre = if (words.isEmpty()) emptyList() else
+            pool.filter { it.id != item.id && it.group != item.group && it.img.startsWith("http") &&
+                words.any { w -> it.group.lowercase().contains(w) } }.shuffled(rnd).take(10)
+        return (franchise + same + byGenre).distinctBy { it.id }.take(14)
+    }
+
+    private fun fillSimilar(box: LinearLayout, row: LinearLayout, item: Item, genre: String, series: Boolean) {
+        row.removeAllViews()
+        val list = similarTo(item, genre, series)
+        box.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        for (s in list) {
+            val cell = LinearLayout(this)
+            cell.orientation = LinearLayout.VERTICAL
+            cell.isFocusable = true
+            cell.isClickable = true
+            cell.background = focusBg(Color.TRANSPARENT, FIELD_FOCUS)
+            cell.setPadding(dp(3), dp(3), dp(3), dp(3))
+            val iv = ImageView(this)
+            iv.scaleType = ImageView.ScaleType.CENTER_CROP
+            iv.setBackgroundColor(HOVER)
+            Glide.with(this).load(s.img).override(dp(160), dp(230)).centerCrop().into(iv)
+            cell.addView(iv, LinearLayout.LayoutParams(dp(if (phone) 100 else 140), dp(if (phone) 150 else 210)))
+            val t = TextView(this)
+            t.text = s.name
+            t.setTextColor(TEXT)
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            t.maxLines = 2
+            t.ellipsize = TextUtils.TruncateAt.END
+            cell.addView(t, LinearLayout.LayoutParams(dp(if (phone) 100 else 140), WRAP))
+            cell.setOnClickListener { showDetail(s, series) }
+            val lp = LinearLayout.LayoutParams(WRAP, WRAP)
+            lp.rightMargin = dp(8)
+            row.addView(cell, lp)
+        }
+    }
+
+    private fun showDetail(item: Item, series: Boolean) {
+        val c = cfg ?: return
+        val prev = detail
+        detail = null
+        prev?.dismiss()
+        val dlg = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        detail = dlg
+        val pad = dp(if (phone) 14 else 40)
+
+        val scroll = ScrollView(this)
+        scroll.setBackgroundColor(BG)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        scroll.addView(col, ViewGroup.LayoutParams(MATCH, WRAP))
+
+        val bf = FrameLayout(this)
+        bf.setBackgroundColor(HOVER)
+        val backdrop = ImageView(this)
+        backdrop.scaleType = ImageView.ScaleType.CENTER_CROP
+        bf.addView(backdrop, FrameLayout.LayoutParams(MATCH, MATCH))
+        val close = newButton("✕") { dlg.dismiss() }
+        val cl = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END)
+        cl.setMargins(0, dp(10), dp(10), 0)
+        bf.addView(close, cl)
+        col.addView(bf, LinearLayout.LayoutParams(MATCH, dp(if (phone) 150 else 230)))
+
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(pad, dp(14), pad, dp(24))
+        col.addView(body, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.HORIZONTAL
+        val poster = ImageView(this)
+        poster.scaleType = ImageView.ScaleType.CENTER_CROP
+        poster.setBackgroundColor(HOVER)
+        if (item.img.startsWith("http")) Glide.with(this).load(item.img).override(dp(260), dp(380)).centerCrop().into(poster)
+        top.addView(poster, LinearLayout.LayoutParams(dp(if (phone) 105 else 170), dp(if (phone) 155 else 255)))
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.VERTICAL
+        head.setPadding(dp(14), 0, 0, 0)
+        val title = TextView(this)
+        title.text = item.name
+        title.setTextColor(TEXT)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 20f else 28f)
+        title.setTypeface(null, android.graphics.Typeface.BOLD)
+        val meta = TextView(this)
+        meta.setTextColor(ACCENT)
+        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 13f else 16f)
+        meta.setPadding(0, dp(6), 0, 0)
+        head.addView(title)
+        head.addView(meta)
+        top.addView(head, LinearLayout.LayoutParams(0, WRAP, 1f))
+        body.addView(top)
+
+        val plot = TextView(this)
+        plot.text = "Cargando sinopsis…"
+        plot.setTextColor(TEXT)
+        plot.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 15f else 18f)
+        plot.setLineSpacing(0f, 1.15f)
+        plot.setPadding(0, dp(16), 0, dp(4))
+        body.addView(plot)
+
+        val buttons = LinearLayout(this)
+        buttons.orientation = LinearLayout.HORIZONTAL
+        buttons.setPadding(0, dp(12), 0, dp(8))
+        val key = "m_" + item.id
+        val resume = if (series) 0L else store.getLong("p_" + key, 0L)
+        val main = newButton(
+            if (series) "▶ Ver episodios"
+            else if (resume > 0L) "▶ Continuar (" + fmtMs(resume) + ")" else "▶ Reproducir"
+        ) {
+            dlg.dismiss()
+            if (series) {
+                openSeries(item)
+            } else {
+                playingLive = false
+                pendingMeta = JSONObject().put("kind", "movie").put("id", item.id).put("name", item.name)
+                    .put("img", item.img).put("ext", item.url.substringAfterLast('.', "mp4"))
+                startMedia(item.url, item.name, false, key)
+            }
+        }
+        styleBtn(main, true)
+        buttons.addView(main)
+        if (resume > 0L) {
+            val fromStart = newButton("Desde el inicio") {
+                store.edit().remove("p_" + key).remove("d_" + key).remove("r_" + key).apply()
+                dlg.dismiss()
+                playingLive = false
+                pendingMeta = JSONObject().put("kind", "movie").put("id", item.id).put("name", item.name)
+                    .put("img", item.img).put("ext", item.url.substringAfterLast('.', "mp4"))
+                startMedia(item.url, item.name, false, key)
+            }
+            val lpb = LinearLayout.LayoutParams(WRAP, WRAP)
+            lpb.leftMargin = dp(8)
+            buttons.addView(fromStart, lpb)
+        }
+        body.addView(buttons)
+
+        val simBox = LinearLayout(this)
+        simBox.orientation = LinearLayout.VERTICAL
+        val simLabel = TextView(this)
+        simLabel.text = if (series) "Series parecidas" else "Películas parecidas"
+        simLabel.setTextColor(TEXT)
+        simLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (phone) 17f else 20f)
+        simLabel.setTypeface(null, android.graphics.Typeface.BOLD)
+        simLabel.setPadding(0, dp(14), 0, dp(8))
+        simBox.addView(simLabel)
+        val hs = HorizontalScrollView(this)
+        hs.isHorizontalScrollBarEnabled = false
+        val simRow = LinearLayout(this)
+        simRow.orientation = LinearLayout.HORIZONTAL
+        hs.addView(simRow)
+        simBox.addView(hs)
+        body.addView(simBox)
+        fillSimilar(simBox, simRow, item, "", series)
+
+        dlg.setContentView(scroll)
+        dlg.setOnDismissListener { if (detail === dlg) detail = null }
+        dlg.show()
+        main.requestFocus()
+
+        Thread {
+            val info = try {
+                if (series) Api.seriesInfo(c, item.id) else Api.vodInfo(c, item.id)
+            } catch (e: Exception) {
+                null
+            }
+            ui.post {
+                if (detail !== dlg) return@post
+                plot.text = if (info != null && info.plot.isNotEmpty()) info.plot else "Sin sinopsis disponible."
+                if (info != null) {
+                    val parts = listOf(info.year, info.duration, if (info.rating.isNotEmpty() && info.rating != "0") "★ " + info.rating else "", info.genre)
+                        .filter { it.isNotEmpty() }
+                    meta.text = parts.joinToString("  ·  ")
+                    if (info.backdrop.startsWith("http")) {
+                        Glide.with(this).load(info.backdrop).centerCrop().into(backdrop)
+                    }
+                    if (info.genre.isNotEmpty()) fillSimilar(simBox, simRow, item, info.genre, series)
+                }
+            }
+        }.start()
+    }
+
     private fun useExternal(): Boolean = store.getBoolean("ext", phone)
 
     private fun externalPackage(): String? {
@@ -820,6 +1078,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startMedia(url: String, title: String, live: Boolean, key: String? = null) {
+        curMeta = pendingMeta
+        pendingMeta = null
         if (!live && key != null && useExternal()) {
             if (playExternal(url, title, key)) return
             AlertDialog.Builder(this)
@@ -862,6 +1122,7 @@ class MainActivity : AppCompatActivity() {
         }
         extKey = key
         extPkg = pkg
+        extMeta = curMeta
         currentKey = null
         return try {
             extLauncher.launch(i)
@@ -904,14 +1165,16 @@ class MainActivity : AppCompatActivity() {
             if (dur > 0L && pos >= 0L) {
                 val e = store.edit()
                 if (dur - pos < 30000L) {
-                    e.remove("p_" + key).remove("d_" + key).putBoolean("w_" + key, true)
+                    e.remove("p_" + key).remove("d_" + key).remove("r_" + key).putBoolean("w_" + key, true)
                 } else if (pos > 5000L) {
                     e.putLong("p_" + key, pos).putLong("d_" + key, dur)
+                    val m = extMeta
+                    if (m != null) e.putString("r_" + key, m.put("ts", System.currentTimeMillis()).toString())
                 }
                 e.apply()
             }
         }
-        if (episodesOpen) rowAdapter.setRows(episodeRows()) else gridAdapter.notifyDataSetChanged()
+        refreshLists()
     }
 
     private fun showOptions() {
@@ -1009,7 +1272,7 @@ class MainActivity : AppCompatActivity() {
         epgToken++
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val pos = activeView().selectedItemPosition
-        if (episodesOpen) rowAdapter.setRows(episodeRows()) else gridAdapter.notifyDataSetChanged()
+        refreshLists()
         show(if (episodesOpen) State.EPISODES else State.BROWSE)
         activeView().requestFocus()
         if (pos >= 0) activeView().setSelection(pos)
