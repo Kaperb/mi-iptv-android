@@ -1,24 +1,34 @@
-ACTUALIZACION 4: VERSION PARA MOVIL (Android) + reproductor externo mpv/VLC
+MI IPTV PARA MOVIL ANDROID (tambien vale para Fire Stick)
+Se compila gratis en GitHub; no hace falta instalar nada en el ordenador.
 
-Es la MISMA app para Fire Stick y movil (se adapta sola al tamano de pantalla).
+=== PARTE 1: CREAR EL REPOSITORIO Y GENERAR EL APK ===
+1) Entra en https://github.com (tu cuenta) > "+" arriba a la derecha > "New repository".
+   - Nombre: mi-iptv-movil
+   - Marca "Public" (hace falta para el enlace de descarga directo; el proyecto no
+     contiene tus datos: servidor, usuario y contrasena se escriben dentro de la app).
+   - "Create repository".
+2) Pulsa el enlace "uploading an existing file".
+3) DESCOMPRIME el zip y arrastra a la web TODO EL CONTENIDO de la carpeta mi-iptv-movil
+   (app, build.gradle.kts, settings.gradle.kts, gradle.properties, COPIAR-build.yml...).
+   Espera a que termine y pulsa "Commit changes".
+4) Mira si en la lista aparece la carpeta ".github". Si NO aparece (suele pasar):
+   "Add file" > "Create new file", como nombre escribe exactamente
+       .github/workflows/build.yml
+   y pega dentro todo el contenido de COPIAR-build.yml. "Commit changes".
+5) Pestana "Actions": el trabajo "Build APK" empieza solo (5-10 min). Espera al tick verde.
+   Si sale una X roja, abre el trabajo y pasame el error.
+6) En la pagina principal del repositorio, a la derecha, "Releases" > "Mi IPTV (ultima version)":
+   ahi esta MiIPTV.apk. Enlace directo (cambia TUUSUARIO):
+   https://github.com/TUUSUARIO/mi-iptv-movil/releases/download/latest/MiIPTV.apk
 
-COMO ACTUALIZAR (igual que las veces anteriores)
-1) En tu repositorio de GitHub sustituye estos dos archivos por los de esta carpeta:
-     app/src/main/java/com/miiptv/tv/MainActivity.kt
-     app/src/main/AndroidManifest.xml
-   (si tu repo tiene la carpeta mi-iptv-firetv por fuera, las rutas empiezan por ahi)
-2) Espera al tick verde en Actions (5-10 min) y descarga MiIPTV.apk de Releases.
+=== PARTE 2: INSTALAR EN EL MOVIL ===
+1) Abre ese enlace en el movil y descarga MiIPTV.apk.
+2) Android pedira permitir "instalar apps desconocidas" a tu navegador: activalo.
+3) Instala "mpv" desde Google Play (gratis, mpv-android). Tambien vale VLC.
+4) Abre Mi IPTV y entra con servidor, usuario y contrasena.
 
-INSTALAR EN EL MOVIL
-1) Abre en el movil el enlace de descarga de Releases y baja MiIPTV.apk.
-2) Android pedira permiso para "instalar apps desconocidas" para tu navegador: activalo.
-3) Instala "mpv" desde Google Play (gratis; mpv-android). Tambien vale VLC.
-4) Abre Mi IPTV, entra con tu servidor/usuario/contrasena.
-
-COMO FUNCIONA
-- Peliculas y series se abren en mpv (o VLC), que reproduce todos los formatos.
-- Al salir, la app recuerda el minuto y la proxima vez retoma ahi (carteles con barra de progreso).
-- Boton con el engranaje: elegir reproductor interno/externo y cambiar de cuenta.
-- TV en directo usa el reproductor interno: toca el lado izquierdo/derecho de la pantalla
-  para cambiar de canal y el centro para ver la guia.
-- En el Fire Stick por defecto sigue usando el reproductor interno (cambialo en el engranaje).
+=== USO ===
+- Peliculas y series se abren en mpv/VLC (todos los formatos) y la app recuerda el minuto.
+- Engranaje: elegir reproductor interno/externo y cambiar de cuenta.
+- TV en directo: toca el lado izquierdo/derecho para cambiar de canal, el centro para la guia.
+- Fire Stick: la misma app; por defecto usa el reproductor interno.
